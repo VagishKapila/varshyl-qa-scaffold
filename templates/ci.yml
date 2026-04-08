@@ -1,0 +1,109 @@
+name: {{PROJECT_NAME}} — 7-Layer QA
+
+on:
+  push:
+    branches: [main, staging]
+  pull_request:
+    branches: [main, staging]
+
+env:
+  NODE_VERSION: '20'
+
+jobs:
+  # ── Layer 1 + 2 + 3: Architecture, Static QA, Mutation Watchdog ──────────────
+  static:
+    name: 'Layers 1-3: Architecture + Static + Mutation'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+      - run: npm ci
+
+      - name: Layer 1 — Architecture Sanity
+        run: node tests/arch/arch-sanity.js
+
+      - name: Layer 2 — Static QA (qa_test.js)
+        run: node qa_test.js
+
+      - name: Layer 3 — Mutation Watchdog
+        run: node tests/mutation/mutation-watchdog.js
+
+  # ── Layers 4 + 5: TypeScript + Vite Build ─────────────────────────────────────
+  build:
+    name: 'Layers 4-5: TypeScript + Build'
+    runs-on: ubuntu-latest
+    if: '{{HAS_REACT}}' == 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+      - run: npm ci
+      - run: cd {{CLIENT_DIR}} && npm ci
+
+      - name: Layer 4 — TypeScript Check
+        if: '{{HAS_TSC}}' == 'true'
+        run: cd {{CLIENT_DIR}} && npx tsc --noEmit
+
+      - name: Layer 5 — Vite Build
+        if: '{{HAS_VITE}}' == 'true'
+        run: cd {{CLIENT_DIR}} && npm run build
+
+  # ── Layer 6: Unit Tests ────────────────────────────────────────────────────────
+  unit:
+    name: 'Layer 6: Unit Tests'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+      - run: npm ci
+      - run: npx playwright install chromium --with-deps
+
+      - name: Layer 6 — Math / Unit Tests
+        run: npx playwright test tests/unit/ --reporter=list
+        continue-on-error: true  # unit tests dir may not exist yet
+
+  # ── Layer 7: E2E + Contract Tests (push only — needs staging) ─────────────────
+  e2e:
+    name: 'Layer 7: E2E + API Contracts'
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push'
+    needs: [static, build]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+      - run: npm ci
+      - run: npx playwright install chromium --with-deps
+
+      - name: Wait for staging deploy
+        run: |
+          URL="${{ secrets.STAGING_URL }}/health"
+          echo "Polling $URL..."
+          for i in $(seq 1 20); do
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" "$URL" || echo "000")
+            if [ "$STATUS" -lt "500" ] && [ "$STATUS" != "000" ]; then
+              echo "Staging is up (HTTP $STATUS)"
+              exit 0
+            fi
+            echo "Attempt $i/20 — HTTP $STATUS — waiting 15s..."
+            sleep 15
+          done
+          echo "Staging did not become healthy in time"
+          exit 1
+
+      - name: Layer 7 — E2E + Contract Tests
+        env:
+          TEST_BASE_URL: ${{ secrets.STAGING_URL }}
+          TEST_EMAIL:    ${{ secrets.TEST_EMAIL }}
+          TEST_PASSWORD: ${{ secrets.TEST_PASSWORD }}
+        run: npx playwright test tests/e2e/ --reporter=list

@@ -1,0 +1,15 @@
+{
+  "name": "varshyl-qa-scaffold",
+  "version": "1.0.0",
+  "description": "Universal 7-layer QA test scaffold for all Varshyl products",
+  "main": "init.js",
+  "bin": {
+    "varshyl-qa": "./init.js"
+  },
+  "scripts": {
+    "test": "node init.js --dry-run"
+  },
+  "keywords": ["qa", "testing", "varshyl", "scaffold"],
+  "author": "Varshyl Inc",
+  "license": "MIT"
+}
